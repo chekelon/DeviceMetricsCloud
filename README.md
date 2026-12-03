@@ -1,66 +1,229 @@
-<p align="center"><a href="https://laravel.com" target="_blank"><img src="https://raw.githubusercontent.com/laravel/art/master/logo-lockup/5%20SVG/2%20CMYK/1%20Full%20Color/laravel-logolockup-cmyk-red.svg" width="400" alt="Laravel Logo"></a></p>
+# DeviceMetricsCloud
 
-<p align="center">
-<a href="https://github.com/laravel/framework/actions"><img src="https://github.com/laravel/framework/workflows/tests/badge.svg" alt="Build Status"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/dt/laravel/framework" alt="Total Downloads"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/v/laravel/framework" alt="Latest Stable Version"></a>
-<a href="https://packagist.org/packages/laravel/framework"><img src="https://img.shields.io/packagist/l/laravel/framework" alt="License"></a>
-</p>
+Plataforma web para el **monitoreo de sensores IoT** en tiempo real. Recibe lecturas de dispositivos a través de **MQTT**, las almacena, las muestra en un dashboard con gráficas y envía **alertas push (Firebase Cloud Messaging)** cuando un valor sale de los umbrales configurados.
 
-## About Laravel
+Incluye además una **API REST** (autenticada con Sanctum) pensada para ser consumida por una aplicación móvil.
 
-Laravel is a web application framework with expressive, elegant syntax. We believe development must be an enjoyable and creative experience to be truly fulfilling. Laravel takes the pain out of development by easing common tasks used in many web projects, such as:
+---
 
-- [Simple, fast routing engine](https://laravel.com/docs/routing).
-- [Powerful dependency injection container](https://laravel.com/docs/container).
-- Multiple back-ends for [session](https://laravel.com/docs/session) and [cache](https://laravel.com/docs/cache) storage.
-- Expressive, intuitive [database ORM](https://laravel.com/docs/eloquent).
-- Database agnostic [schema migrations](https://laravel.com/docs/migrations).
-- [Robust background job processing](https://laravel.com/docs/queues).
-- [Real-time event broadcasting](https://laravel.com/docs/broadcasting).
+## Características
 
-Laravel is accessible, powerful, and provides tools required for large, robust applications.
+- 📡 **Ingesta por MQTT**: un proceso suscriptor escucha el tópico configurado y despacha cada lectura a una cola.
+- 🗂️ **Organización jerárquica**: Regiones → Ubicaciones → Sensores → Lecturas.
+- 🧪 **Tipos de sensor**:
+  - `distancia`: convierte la distancia medida en porcentaje de llenado (útil para tanques/cisternas) usando `min_value` y `max_value` del sensor.
+  - `flujo`: guarda el valor tal cual.
+- ⏱️ **Intervalo de guardado configurable** por sensor (`interval_reading`), para no saturar la base de datos.
+- 🚨 **Alertas** por umbral mínimo/máximo, enviadas como notificación push a los usuarios mediante Firebase.
+- 📊 **Dashboard** con Livewire que muestra las lecturas del día por ubicación y sensor.
+- 🔐 **Autenticación** con Laravel Jetstream (incluye 2FA) para la web y tokens Sanctum para la API.
+- 👥 **Roles de usuario** y asignación de usuarios por región.
+- 🐳 **Docker** listo para desarrollo y producción (Nginx + PHP-FPM + Supervisor).
 
-## Learning Laravel
+## Stack
 
-Laravel has the most extensive and thorough [documentation](https://laravel.com/docs) and video tutorial library of all modern web application frameworks, making it a breeze to get started with the framework.
+| Capa | Tecnología |
+|------|-----------|
+| Backend | PHP 8.2, Laravel 11 |
+| Frontend | Livewire 3, Jetstream, Tailwind CSS, Vite |
+| Base de datos | MySQL 8 (SQLite opcional en local) |
+| Mensajería IoT | MQTT (`php-mqtt/client`) |
+| Colas | Laravel Queue (driver `database`) |
+| Notificaciones | Firebase Cloud Messaging (`kreait/laravel-firebase`) |
+| Tiempo real | Pusher / Laravel Echo |
+| Infraestructura | Docker, Nginx, Supervisor |
 
-You may also try the [Laravel Bootcamp](https://bootcamp.laravel.com), where you will be guided through building a modern Laravel application from scratch.
+## Arquitectura
 
-If you don't feel like reading, [Laracasts](https://laracasts.com) can help. Laracasts contains thousands of video tutorials on a range of topics including Laravel, modern PHP, unit testing, and JavaScript. Boost your skills by digging into our comprehensive video library.
+```
+┌────────────┐   MQTT    ┌──────────────────────┐   dispatch   ┌──────────────────────┐
+│ Dispositivo├──────────►│ app:mqtt-subscriber  ├─────────────►│ ProcessMqttReading   │
+│  (sensor)  │  JSON     │ (comando Artisan)    │    (cola)    │ (Job)                │
+└────────────┘           └──────────────────────┘              └─────────┬────────────┘
+                                                                          │
+                                               ┌──────────────────────────┼───────────────────┐
+                                               ▼                          ▼                   │
+                                        Tabla readings      SendSensorAlertNotification       │
+                                               │              (cola "notifications")          │
+                                               ▼                          │                   │
+                                  Dashboard web / API REST          Firebase FCM ──► App móvil
+```
 
-## Laravel Sponsors
+### Formato del mensaje MQTT
 
-We would like to extend our thanks to the following sponsors for funding Laravel development. If you are interested in becoming a sponsor, please visit the [Laravel Partners program](https://partners.laravel.com).
+Los dispositivos deben publicar un JSON con esta estructura:
 
-### Premium Partners
+```json
+{
+  "sensor_id": 1,
+  "value": 42.5,
+  "tipo": "distancia"
+}
+```
 
-- **[Vehikl](https://vehikl.com/)**
-- **[Tighten Co.](https://tighten.co)**
-- **[WebReinvent](https://webreinvent.com/)**
-- **[Kirschbaum Development Group](https://kirschbaumdevelopment.com)**
-- **[64 Robots](https://64robots.com)**
-- **[Curotec](https://www.curotec.com/services/technologies/laravel/)**
-- **[Cyber-Duck](https://cyber-duck.co.uk)**
-- **[DevSquad](https://devsquad.com/hire-laravel-developers)**
-- **[Jump24](https://jump24.co.uk)**
-- **[Redberry](https://redberry.international/laravel/)**
-- **[Active Logic](https://activelogic.com)**
-- **[byte5](https://byte5.de)**
-- **[OP.GG](https://op.gg)**
+`tipo` puede ser `distancia` o `flujo`.
 
-## Contributing
+---
 
-Thank you for considering contributing to the Laravel framework! The contribution guide can be found in the [Laravel documentation](https://laravel.com/docs/contributions).
+## Requisitos
 
-## Code of Conduct
+- PHP 8.2+ y Composer
+- Node.js 18+ y npm
+- MySQL 8 (o SQLite)
+- Un broker MQTT accesible (por ejemplo Mosquitto, EMQX o HiveMQ)
+- Un proyecto de Firebase con una cuenta de servicio (para las notificaciones push)
+- *(Opcional)* Docker y Docker Compose
 
-In order to ensure that the Laravel community is welcoming to all, please review and abide by the [Code of Conduct](https://laravel.com/docs/contributions#code-of-conduct).
+## Instalación local
 
-## Security Vulnerabilities
+```bash
+git clone https://github.com/<tu-usuario>/DeviceMetricsCloud.git
+cd DeviceMetricsCloud
 
-If you discover a security vulnerability within Laravel, please send an e-mail to Taylor Otwell via [taylor@laravel.com](mailto:taylor@laravel.com). All security vulnerabilities will be promptly addressed.
+composer install
+npm install
 
-## License
+cp .env.example .env
+php artisan key:generate
+```
 
-The Laravel framework is open-sourced software licensed under the [MIT license](https://opensource.org/licenses/MIT).
+Configura el `.env` (ver la sección siguiente), luego:
+
+```bash
+php artisan migrate --seed
+npm run build        # o "npm run dev" durante el desarrollo
+php artisan serve
+```
+
+En terminales separadas, levanta el suscriptor MQTT y los workers de cola:
+
+```bash
+php artisan app:mqtt-subscriber
+php artisan queue:work --queue=notifications,default
+```
+
+## Variables de entorno
+
+Además de las variables estándar de Laravel (`APP_*`, `DB_*`, etc.), el proyecto necesita:
+
+```dotenv
+# Base de datos
+DB_CONNECTION=mysql
+DB_HOST=127.0.0.1
+DB_PORT=3306
+DB_DATABASE=devicemetrics
+DB_USERNAME=
+DB_PASSWORD=
+
+# Colas
+QUEUE_CONNECTION=database
+
+# MQTT
+MQTT_HOST=127.0.0.1
+MQTT_PORT=1883
+MQTT_USER=
+MQTT_PASSWORD=
+MQTT_CLIENT_ID=laravel_backend
+MQTT_TOPIC=edificio/#
+
+# Firebase (ruta al JSON de la cuenta de servicio)
+FIREBASE_CREDENTIALS=storage/app/firebase/service-account.json
+
+# Broadcasting (Pusher)
+BROADCAST_CONNECTION=pusher
+PUSHER_APP_ID=
+PUSHER_APP_KEY=
+PUSHER_APP_SECRET=
+PUSHER_APP_CLUSTER=
+```
+
+> ⚠️ **Credenciales de Firebase**: coloca el archivo `service-account.json` en `storage/app/firebase/`. Esta carpeta está excluida de Git; **nunca subas este archivo ni tu `.env` al repositorio**.
+
+## Docker
+
+### Desarrollo
+
+```bash
+docker compose up -d --build
+docker compose exec app php artisan migrate --seed
+```
+
+| Servicio | URL |
+|----------|-----|
+| Aplicación | http://localhost:8000 |
+| Vite (HMR) | http://localhost:5173 |
+| phpMyAdmin | http://localhost:8080 |
+| MySQL | localhost:3306 |
+
+Dentro del contenedor, **Supervisor** se encarga de mantener en ejecución:
+
+- `php-fpm` y `nginx`
+- `php artisan app:mqtt-subscriber`
+- `php artisan queue:work` (cola `default` y cola `notifications`)
+
+### Producción
+
+```bash
+docker compose -f docker-compose.prod.yml up -d --build
+```
+
+Utiliza `Dockerfile.prod` y las configuraciones de `docker/nginx`, `docker/supervisor` y `docker/scripts`.
+
+---
+
+## API REST
+
+Todas las rutas tienen el prefijo `/api`. Excepto `register` y `login`, requieren el header:
+
+```
+Authorization: Bearer <token>
+```
+
+| Método | Ruta | Descripción |
+|--------|------|-------------|
+| POST | `/register` | Registro de usuario |
+| POST | `/login` | Inicio de sesión (devuelve token) |
+| GET | `/logout` | Cierra la sesión actual |
+| GET | `/user` | Usuario autenticado |
+| GET | `/users` | Listado de usuarios |
+| POST | `/user/fcm-token` | Guarda el token FCM del dispositivo móvil |
+| GET | `/regiones` | Listado de regiones |
+| GET | `/regiones/{id}` | Detalle de una región |
+| POST | `/region` | Crear región |
+| GET | `/locations` | Listado de ubicaciones |
+| GET | `/locations/{id}` | Detalle de una ubicación |
+| POST | `/locations` | Crear ubicación |
+| POST | `/sensors` | Crear sensor |
+| GET | `/sensors/{id}` | Sensores / detalle |
+| GET | `/sensors/{id}/show` | Detalle de sensor por ID |
+| POST | `/sensors/{id}/update` | Actualizar sensor |
+| POST | `/sensors/{id}/history` | Historial de lecturas |
+| POST | `/search/sensor` | Buscar sensor por nombre |
+| GET | `/sensor-types` | Tipos de sensor |
+| POST | `/readings` | Registrar una lectura manualmente |
+| GET | `/notifications/sensor/{id}` | Notificaciones de un sensor |
+
+## Estructura del proyecto
+
+```
+app/
+├── Console/Commands/MqttSubscriber.php   # Suscriptor MQTT (app:mqtt-subscriber)
+├── Jobs/
+│   ├── ProcessMqttReading.php            # Guarda lecturas y evalúa umbrales
+│   └── SendSensorAlertNotification.php   # Envía la notificación push
+├── Livewire/DeviceDashboard.php          # Dashboard de sensores
+├── Http/Controllers/                     # Controladores de la API
+└── Models/                               # Region, Location, Sensor, SensorType, Reading, ...
+config/mqtt.php                           # Configuración del broker MQTT
+docker/                                   # Configuración de producción
+```
+
+## Tests
+
+```bash
+php artisan test
+```
+
+## Licencia
+
+Este proyecto se distribuye bajo la licencia [MIT](https://opensource.org/licenses/MIT).
